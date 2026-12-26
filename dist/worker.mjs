@@ -350,7 +350,7 @@ export function analyzePortfolioBatch(assets, options = {}) {
   };
 }
 
-const VERSION = "1.3.0";
+const VERSION = "1.3.1";
 const MAX_BODY_BYTES = 65536; // 64 KiB DoS guard
 const UPSTREAM_TIMEOUT_MS = 6500;
 
@@ -458,22 +458,37 @@ export async function fetchLiveCrypto(fetchImpl = fetch) {
 }
 
 export async function fetchLiveGlobalCrypto(fetchImpl = fetch) {
-  const url = "https://api.coingecko.com/api/v3/global";
-  const payload = await fetchJsonWithTimeout(fetchImpl, url);
+  try {
+    const d = await fetchJsonWithTimeout(fetchImpl, "https://api.coinpaprika.com/v1/global");
+    const totalMcapUsd = Number(d?.market_cap_usd || 0);
+    const totalVolUsd = Number(d?.volume_24h_usd || 0);
+    const btcDom = Number(d?.bitcoin_dominance_percentage || 0);
+    const mcapChange24h = Number(d?.market_cap_change_24h || 0);
+    if (totalMcapUsd > 0) {
+      return {
+        source: "CoinPaprika Global",
+        activeCryptocurrencies: Number(d.cryptocurrencies_number || 0),
+        totalMarketCapUsd: Math.round(totalMcapUsd),
+        totalVolume24hUsd: totalVolUsd > 0 ? Math.round(totalVolUsd) : null,
+        btcDominancePct: btcDom > 0 ? round(btcDom, 2) : null,
+        marketCapChange24hPct: Number.isFinite(mcapChange24h) ? round(mcapChange24h, 2) : null,
+      };
+    }
+  } catch {
+    // Fallback to CoinGecko Global
+  }
+  const payload = await fetchJsonWithTimeout(fetchImpl, "https://api.coingecko.com/api/v3/global");
   const d = payload?.data || {};
   const totalMcapUsd = Number(d?.total_market_cap?.usd || 0);
   const totalVolUsd = Number(d?.total_volume?.usd || 0);
   const btcDom = Number(d?.market_cap_percentage?.btc || 0);
-  const ethDom = Number(d?.market_cap_percentage?.eth || 0);
   const mcapChange24h = Number(d?.market_cap_change_percentage_24h_usd || 0);
   return {
     source: "CoinGecko Global",
     activeCryptocurrencies: Number(d.active_cryptocurrencies || 0),
-    markets: Number(d.markets || 0),
     totalMarketCapUsd: totalMcapUsd > 0 ? Math.round(totalMcapUsd) : null,
     totalVolume24hUsd: totalVolUsd > 0 ? Math.round(totalVolUsd) : null,
     btcDominancePct: btcDom > 0 ? round(btcDom, 2) : null,
-    ethDominancePct: ethDom > 0 ? round(ethDom, 2) : null,
     marketCapChange24hPct: Number.isFinite(mcapChange24h) ? round(mcapChange24h, 2) : null,
   };
 }

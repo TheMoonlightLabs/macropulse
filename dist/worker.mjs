@@ -350,7 +350,7 @@ export function analyzePortfolioBatch(assets, options = {}) {
   };
 }
 
-const VERSION = "1.2.0";
+const VERSION = "1.3.0";
 const MAX_BODY_BYTES = 65536; // 64 KiB DoS guard
 const UPSTREAM_TIMEOUT_MS = 6500;
 
@@ -457,6 +457,27 @@ export async function fetchLiveCrypto(fetchImpl = fetch) {
   };
 }
 
+export async function fetchLiveGlobalCrypto(fetchImpl = fetch) {
+  const url = "https://api.coingecko.com/api/v3/global";
+  const payload = await fetchJsonWithTimeout(fetchImpl, url);
+  const d = payload?.data || {};
+  const totalMcapUsd = Number(d?.total_market_cap?.usd || 0);
+  const totalVolUsd = Number(d?.total_volume?.usd || 0);
+  const btcDom = Number(d?.market_cap_percentage?.btc || 0);
+  const ethDom = Number(d?.market_cap_percentage?.eth || 0);
+  const mcapChange24h = Number(d?.market_cap_change_percentage_24h_usd || 0);
+  return {
+    source: "CoinGecko Global",
+    activeCryptocurrencies: Number(d.active_cryptocurrencies || 0),
+    markets: Number(d.markets || 0),
+    totalMarketCapUsd: totalMcapUsd > 0 ? Math.round(totalMcapUsd) : null,
+    totalVolume24hUsd: totalVolUsd > 0 ? Math.round(totalVolUsd) : null,
+    btcDominancePct: btcDom > 0 ? round(btcDom, 2) : null,
+    ethDominancePct: ethDom > 0 ? round(ethDom, 2) : null,
+    marketCapChange24hPct: Number.isFinite(mcapChange24h) ? round(mcapChange24h, 2) : null,
+  };
+}
+
 export function createHandler(fetchImpl = fetch) {
   return async function handleRequest(request) {
     const url = new URL(request.url);
@@ -479,6 +500,7 @@ export function createHandler(fetchImpl = fetch) {
           "GET /api/macro/fx",
           "GET /api/macro/yields",
           "GET /api/crypto/pulse",
+          "GET /api/crypto/global",
           "GET /api/signals/briefing",
           "POST /api/quant/analyze",
           "POST /api/quant/batch",
@@ -502,6 +524,7 @@ export function createHandler(fetchImpl = fetch) {
           "/api/macro/fx": { get: { summary: "Live ECB G6 USD exchange rates" } },
           "/api/macro/yields": { get: { summary: "Live US Treasury average interest rates" } },
           "/api/crypto/pulse": { get: { summary: "Live Coinbase BTC, ETH, SOL spot & ratios" } },
+          "/api/crypto/global": { get: { summary: "Live CoinGecko global crypto market cap, 24h volume & BTC/ETH dominance" } },
           "/api/signals/briefing": { get: { summary: "Unified cross-asset Risk-On/Risk-Off briefing" } },
           "/api/quant/analyze": { post: { summary: "Single-series Sharpe, Sortino, Drawdown, VaR/CVaR, RSI" } },
           "/api/quant/batch": { post: { summary: "Multi-asset correlation matrix & equal-weight portfolio metrics" } },
@@ -547,6 +570,15 @@ export function createHandler(fetchImpl = fetch) {
       try {
         const crypto = await fetchLiveCrypto(fetchImpl);
         return jsonResponse({ ok: true, crypto, timestamp: new Date().toISOString() });
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err.message }, 502);
+      }
+    }
+
+    if (request.method === "GET" && path === "/api/crypto/global") {
+      try {
+        const global = await fetchLiveGlobalCrypto(fetchImpl);
+        return jsonResponse({ ok: true, global, timestamp: new Date().toISOString() });
       } catch (err) {
         return jsonResponse({ ok: false, error: err.message }, 502);
       }

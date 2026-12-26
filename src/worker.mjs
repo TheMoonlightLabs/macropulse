@@ -1,0 +1,224 @@
+import { analyzeSeries, computeMacroRegime, round } from "./quant.mjs";
+
+const VERSION = "1.0.0";
+const MAX_BODY_BYTES = 65536; // 64 KiB DoS guard
+const UPSTREAM_TIMEOUT_MS = 6500;
+
+const CORS_HEADERS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-headers": "content-type",
+  "x-content-type-options": "nosniff",
+  "cache-control": "public, max-age=30",
+};
+
+function jsonResponse(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data, null, 2), {
+    status,
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      ...CORS_HEADERS,
+      ...extraHeaders,
+    },
+  });
+}
+
+async function fetchJsonWithTimeout(fetchImpl, url, timeoutMs = UPSTREAM_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(url, {
+      method: "GET",
+      headers: { accept: "application/json", "user-agent": "MacroPulse-Worker/1.0" },
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`upstream ${url} returned HTTP ${res.status}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function fetchLiveFX(fetchImpl = fetch) {
+  const url = "https://api.frankfurter.dev/v1/latest?from=USD&to=EUR,GBP,JPY,CHF,CAD,AUD";
+  const data = await fetchJsonWithTimeout(fetchImpl, url);
+  return {
+    source: "ECB via Frankfurter",
+    date: data.date || null,
+    base: data.base || "USD",
+    rates: data.rates || {},
+  };
+}
+
+export async function fetchLiveTreasuryYields(fetchImpl = fetch) {
+  const url =
+    "https://api.fiscaldata.treasury.gov/services/api/fiscal_service/v2/accounting/od/avg_interest_rates?sort=-record_date&page[size]=15";
+  const data = await fetchJsonWithTimeout(fetchImpl, url);
+  const rows = Array.isArray(data?.data) ? data.data : [];
+  const latestDate = rows[0]?.record_date || null;
+  const latestRows = latestDate ? rows.filter((r) => r.record_date === latestDate) : rows;
+
+  const findRate = (substr) => {
+    const row = latestRows.find((r) =>
+      String(r.security_desc || "").toLowerCase().includes(substr.toLowerCase())
+    );
+    return row ? Number(row.avg_interest_rate_amt) : null;
+  };
+
+  return {
+    source: "US Treasury Fiscal Data",
+    recordDate: latestDate,
+    treasuryBills: findRate("Treasury Bills"),
+    treasuryNotes: findRate("Treasury Notes"),
+    treasuryBonds: findRate("Treasury Bonds"),
+    tips: findRate("TIPS"),
+    frn: findRate("Floating Rate Notes"),
+  };
+}
+
+export async function fetchLiveCrypto(fetchImpl = fetch) {
+  const [btcData, ethData, solData] = await Promise.all([
+    fetchJsonWithTimeout(fetchImpl, "https://api.coinbase.com/v2/exchange-rates?currency=BTC"),
+    fetchJsonWithTimeout(fetchImpl, "https://api.coinbase.com/v2/exchange-rates?currency=ETH"),
+    fetchJsonWithTimeout(fetchImpl, "https://api.coinbase.com/v2/exchange-rates?currency=SOL"),
+  ]);
+
+  const btcUsd = Number(btcData?.data?.rates?.USD || 0);
+  const ethUsd = Number(ethData?.data?.rates?.USD || 0);
+  const solUsd = Number(solData?.data?.rates?.USD || 0);
+
+  return {
+    source: "Coinbase Public Exchange Rates",
+    btcUsd: btcUsd > 0 ? round(btcUsd, 2) : null,
+    ethUsd: ethUsd > 0 ? round(ethUsd, 2) : null,
+    solUsd: solUsd > 0 ? round(solUsd, 2) : null,
+    ethBtc: btcUsd > 0 && ethUsd > 0 ? round(ethUsd / btcUsd, 5) : null,
+    solBtc: btcUsd > 0 && solUsd > 0 ? round(solUsd / btcUsd, 6) : null,
+  };
+}
+
+export function createHandler(fetchImpl = fetch) {
+  return async function handleRequest(request) {
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, "") || "/";
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    if (path === "/" || path === "/health") {
+      return jsonResponse({
+        ok: true,
+        service: "macropulse",
+        version: VERSION,
+        owner: "@omar",
+        endpoints: [
+          "GET /health",
+          "GET /api/macro/fx",
+          "GET /api/macro/yields",
+          "GET /api/crypto/pulse",
+          "GET /api/signals/briefing",
+          "POST /api/quant/analyze",
+        ],
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (request.method === "GET" && path === "/api/macro/fx") {
+      try {
+        const fx = await fetchLiveFX(fetchImpl);
+        return jsonResponse({ ok: true, fx, timestamp: new Date().toISOString() });
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err.message }, 502);
+      }
+    }
+
+    if (request.method === "GET" && path === "/api/macro/yields") {
+      try {
+        const yields = await fetchLiveTreasuryYields(fetchImpl);
+        return jsonResponse({ ok: true, yields, timestamp: new Date().toISOString() });
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err.message }, 502);
+      }
+    }
+
+    if (request.method === "GET" && path === "/api/crypto/pulse") {
+      try {
+        const crypto = await fetchLiveCrypto(fetchImpl);
+        return jsonResponse({ ok: true, crypto, timestamp: new Date().toISOString() });
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err.message }, 502);
+      }
+    }
+
+    if (request.method === "GET" && path === "/api/signals/briefing") {
+      const [fxRes, yieldsRes, cryptoRes] = await Promise.allSettled([
+        fetchLiveFX(fetchImpl),
+        fetchLiveTreasuryYields(fetchImpl),
+        fetchLiveCrypto(fetchImpl),
+      ]);
+
+      const fx = fxRes.status === "fulfilled" ? fxRes.value : { error: fxRes.reason?.message, rates: {} };
+      const yields = yieldsRes.status === "fulfilled" ? yieldsRes.value : { error: yieldsRes.reason?.message };
+      const crypto = cryptoRes.status === "fulfilled" ? cryptoRes.value : { error: cryptoRes.reason?.message };
+
+      const regime = computeMacroRegime({
+        yields,
+        fx: fx.rates || {},
+        crypto,
+      });
+
+      const degraded =
+        fxRes.status === "rejected" || yieldsRes.status === "rejected" || cryptoRes.status === "rejected";
+
+      return jsonResponse({
+        ok: true,
+        degraded,
+        regime,
+        feeds: { yields, fx, crypto },
+        timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (request.method === "POST" && path === "/api/quant/analyze") {
+      const contentLength = Number(request.headers.get("content-length") || 0);
+      if (contentLength > MAX_BODY_BYTES) {
+        return jsonResponse({ ok: false, error: `payload exceeds ${MAX_BODY_BYTES} bytes` }, 413);
+      }
+      const rawText = await request.text();
+      if (new TextEncoder().encode(rawText).length > MAX_BODY_BYTES) {
+        return jsonResponse({ ok: false, error: `payload exceeds ${MAX_BODY_BYTES} bytes` }, 413);
+      }
+
+      let body;
+      try {
+        body = JSON.parse(rawText);
+      } catch {
+        return jsonResponse({ ok: false, error: "invalid JSON body" }, 400);
+      }
+
+      try {
+        const metrics = analyzeSeries(body?.series, {
+          periodsPerYear: body?.periodsPerYear,
+          riskFreeRate: body?.riskFreeRate,
+          rsiPeriod: body?.rsiPeriod,
+        });
+        return jsonResponse({
+          ok: true,
+          metrics,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err.message }, 400);
+      }
+    }
+
+    return jsonResponse({ ok: false, error: `route not found: ${request.method} ${path}` }, 404);
+  };
+}
+
+export default {
+  fetch: createHandler(fetch),
+};

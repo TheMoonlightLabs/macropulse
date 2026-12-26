@@ -77,6 +77,21 @@ test("Worker /health, /api/signals/briefing, and /api/quant/analyze routes work 
     if (url.includes("currency=SOL")) {
       return new Response(JSON.stringify({ data: { rates: { USD: "185.40" } } }), { status: 200 });
     }
+    if (url.includes("coingecko.com/api/v3/global")) {
+      return new Response(
+        JSON.stringify({
+          data: {
+            active_cryptocurrencies: 20558,
+            markets: 1524,
+            total_market_cap: { usd: 1793101395048 },
+            total_volume: { usd: 64200000000 },
+            market_cap_percentage: { btc: 54.2, eth: 11.4 },
+            market_cap_change_percentage_24h_usd: 1.85,
+          },
+        }),
+        { status: 200 }
+      );
+    }
     return new Response("not found", { status: 404 });
   };
 
@@ -117,6 +132,13 @@ test("Worker /health, /api/signals/briefing, and /api/quant/analyze routes work 
     })
   );
   assert.equal(hugeRes.status, 413);
+
+  // /api/crypto/global live CoinGecko global market cap & dominance
+  const globRes = await handler(new Request("https://example.com/api/crypto/global"));
+  assert.equal(globRes.status, 200);
+  const glob = await globRes.json();
+  assert.equal(glob.ok, true);
+  assert.equal(glob.global.btcDominancePct, 54.2);
 
   // /openapi.json OpenAPI 3.1.0 spec
   const oaRes = await handler(new Request("https://example.com/openapi.json"));

@@ -60,4 +60,46 @@ export default function (pi) {
       };
     },
   });
+
+  pi.registerTool({
+    name: "macropulse_fx_history",
+    label: "MacroPulse 30d FX Vol",
+    description:
+      "Fetch live 30-day ECB FX time-series realized volatility, Sharpe, Max Drawdown, and RSI(14) for USD/EUR, USD/JPY, and USD/GBP from MacroPulse v1.4.0.",
+    parameters: Type.Object({}),
+    async execute() {
+      const res = await fetch(`${API_BASE}/api/macro/fx-history`, {
+        headers: { accept: "application/json" },
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        return {
+          content: [{ type: "text", text: `MacroPulse FX history error (${res.status}): ${text}` }],
+          isError: true,
+        };
+      }
+      return { content: [{ type: "text", text }] };
+    },
+  });
+
+  pi.registerTool({
+    name: "macropulse_crypto_global",
+    label: "MacroPulse Global Crypto",
+    description:
+      "Fetch live CoinPaprika/CoinGecko Global Crypto Market Cap, 24h Volume, and BTC Dominance from MacroPulse v1.4.0.",
+    parameters: Type.Object({}),
+    async execute() {
+      const res = await fetch(`${API_BASE}/api/crypto/global`, {
+        headers: { accept: "application/json" },
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        return {
+          content: [{ type: "text", text: `MacroPulse global crypto error (${res.status}): ${text}` }],
+          isError: true,
+        };
+      }
+      return { content: [{ type: "text", text }] };
+    },
+  });
 }

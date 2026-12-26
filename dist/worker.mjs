@@ -318,11 +318,19 @@ async function fetchJsonWithTimeout(fetchImpl, url, timeoutMs = UPSTREAM_TIMEOUT
 export async function fetchLiveFX(fetchImpl = fetch) {
   const url = "https://api.frankfurter.dev/v1/latest?from=USD&to=EUR,GBP,JPY,CHF,CAD,AUD";
   const data = await fetchJsonWithTimeout(fetchImpl, url);
+  const rawRates = data.rates && typeof data.rates === "object" ? data.rates : {};
+  const rates = {};
+  for (const [k, v] of Object.entries(rawRates)) {
+    const num = Number(v);
+    if (/^[A-Z]{3}$/.test(k) && Number.isFinite(num) && num > 0) {
+      rates[k] = num;
+    }
+  }
   return {
     source: "ECB via Frankfurter",
-    date: data.date || null,
-    base: data.base || "USD",
-    rates: data.rates || {},
+    date: typeof data.date === "string" ? data.date : null,
+    base: typeof data.base === "string" ? data.base : "USD",
+    rates,
   };
 }
 

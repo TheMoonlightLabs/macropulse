@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { analyzeSeries, computeMacroRegime, computeMaxDrawdown, computeRSI } from "../src/quant.mjs";
+import { analyzeSeries, analyzePortfolioBatch, computeMacroRegime, computeMaxDrawdown, computeRSI } from "../src/quant.mjs";
 import { createHandler } from "../src/worker.mjs";
 
 test("analyzeSeries computes accurate return, drawdown, Sharpe, VaR, and RSI on uptrend", () => {
@@ -117,4 +117,36 @@ test("Worker /health, /api/signals/briefing, and /api/quant/analyze routes work 
     })
   );
   assert.equal(hugeRes.status, 413);
+
+  // /.well-known/x402 discovery manifest
+  const x402Res = await handler(new Request("https://example.com/.well-known/x402"));
+  assert.equal(x402Res.status, 200);
+  const x402 = await x402Res.json();
+  assert.equal(x402.x402Version, 2);
+  assert.equal(x402.service, "macropulse");
+
+  // POST /api/quant/batch multi-asset correlation & portfolio metrics
+  const batchRes = await handler(
+    new Request("https://example.com/api/quant/batch", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        assets: {
+          BTC: [100, 105, 103, 108, 112, 115],
+          ETH: [50, 52, 51, 54, 56, 58],
+        },
+      }),
+    })
+  );
+  assert.equal(batchRes.status, 200);
+  const batch = await batchRes.json();
+  assert.equal(batch.ok, true);
+  assert.equal(batch.correlationMatrix.BTC.BTC, 1);
+  assert.ok(batch.correlationMatrix.BTC.ETH > 0.9);
+  assert.ok(batch.equalWeightPortfolio.totalReturnPct > 14);
+});
+
+test("analyzePortfolioBatch validates asset count and symbol names", () => {
+  assert.throws(() => analyzePortfolioBatch({ BTC: [100, 101, 102] }), /between 2 and 10/);
+  assert.throws(() => analyzePortfolioBatch({ "BAD$SYM": [100, 101, 102], ETH: [10, 11, 12] }), /invalid symbol/);
 });

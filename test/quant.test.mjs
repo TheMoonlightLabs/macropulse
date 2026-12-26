@@ -118,6 +118,13 @@ test("Worker /health, /api/signals/briefing, and /api/quant/analyze routes work 
   );
   assert.equal(hugeRes.status, 413);
 
+  // /openapi.json OpenAPI 3.1.0 spec
+  const oaRes = await handler(new Request("https://example.com/openapi.json"));
+  assert.equal(oaRes.status, 200);
+  const oa = await oaRes.json();
+  assert.equal(oa.openapi, "3.1.0");
+  assert.ok(oa.paths["/api/quant/batch"]);
+
   // /.well-known/x402 discovery manifest
   const x402Res = await handler(new Request("https://example.com/.well-known/x402"));
   assert.equal(x402Res.status, 200);

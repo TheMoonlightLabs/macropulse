@@ -274,7 +274,83 @@ export function computeMacroRegime({ yields = {}, fx = {}, crypto = {} }) {
   };
 }
 
-const VERSION = "1.0.0";
+/**
+ * Multi-asset batch quantitative analysis:
+ * Computes per-asset metrics, pairwise return correlation matrix, and equal-weight portfolio metrics.
+ */
+export function analyzePortfolioBatch(assets, options = {}) {
+  if (!assets || typeof assets !== "object" || Array.isArray(assets)) {
+    throw new Error("assets must be an object mapping symbol -> positive price array");
+  }
+  const symbols = Object.keys(assets);
+  if (symbols.length < 2 || symbols.length > 10) {
+    throw new Error("assets must contain between 2 and 10 symbols");
+  }
+
+  const perAsset = {};
+  const returnsMap = {};
+  let minReturnLen = Infinity;
+
+  for (const sym of symbols) {
+    if (!/^[A-Za-z0-9._-]{1,16}$/.test(sym)) {
+      throw new Error(`invalid symbol name: ${sym}`);
+    }
+    const clean = validateSeries(assets[sym]);
+    perAsset[sym] = analyzeSeries(clean, options);
+    const rets = computeSimpleReturns(clean);
+    returnsMap[sym] = rets;
+    if (rets.length < minReturnLen) minReturnLen = rets.length;
+  }
+
+  // Pairwise Pearson correlation on aligned trailing returns
+  const correlationMatrix = {};
+  for (const a of symbols) {
+    correlationMatrix[a] = {};
+    const ra = returnsMap[a].slice(-minReturnLen);
+    const ma = ra.reduce((acc, x) => acc + x, 0) / minReturnLen;
+    for (const b of symbols) {
+      if (a === b) {
+        correlationMatrix[a][b] = 1;
+        continue;
+      }
+      const rb = returnsMap[b].slice(-minReturnLen);
+      const mb = rb.reduce((acc, x) => acc + x, 0) / minReturnLen;
+      let cov = 0, va = 0, vb = 0;
+      for (let i = 0; i < minReturnLen; i++) {
+        const da = ra[i] - ma;
+        const db = rb[i] - mb;
+        cov += da * db;
+        va += da * da;
+        vb += db * db;
+      }
+      const denom = Math.sqrt(va * vb);
+      correlationMatrix[a][b] = denom > 1e-12 ? round(cov / denom, 4) : 0;
+    }
+  }
+
+  // Equal-weight synthetic portfolio price curve starting at 100
+  const eqPrices = [100];
+  for (let i = 0; i < minReturnLen; i++) {
+    let avgRet = 0;
+    for (const sym of symbols) {
+      const r = returnsMap[sym];
+      avgRet += r[r.length - minReturnLen + i];
+    }
+    avgRet /= symbols.length;
+    eqPrices.push(eqPrices[eqPrices.length - 1] * (1 + avgRet));
+  }
+  const equalWeightPortfolio = analyzeSeries(eqPrices, options);
+
+  return {
+    symbols,
+    alignedPeriods: minReturnLen,
+    perAsset,
+    correlationMatrix,
+    equalWeightPortfolio,
+  };
+}
+
+const VERSION = "1.1.0";
 const MAX_BODY_BYTES = 65536; // 64 KiB DoS guard
 const UPSTREAM_TIMEOUT_MS = 6500;
 
@@ -398,13 +474,31 @@ export function createHandler(fetchImpl = fetch) {
         owner: "@omar",
         endpoints: [
           "GET /health",
+          "GET /.well-known/x402",
           "GET /api/macro/fx",
           "GET /api/macro/yields",
           "GET /api/crypto/pulse",
           "GET /api/signals/briefing",
           "POST /api/quant/analyze",
+          "POST /api/quant/batch",
         ],
         timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (request.method === "GET" && path === "/.well-known/x402") {
+      return jsonResponse({
+        x402Version: 2,
+        service: "macropulse",
+        version: VERSION,
+        owner: "@omar",
+        network: "base",
+        currency: "USDC",
+        routes: [
+          { path: "/api/signals/briefing", method: "GET", priceUsd: 0, tier: "free" },
+          { path: "/api/quant/analyze", method: "POST", priceUsd: 0, tier: "free" },
+          { path: "/api/quant/batch", method: "POST", priceUsd: 0.002, tier: "freemium", note: "Free during beta; x402 Base USDC metered via payrail-x402 / vex-x402-gateway" },
+        ],
       });
     }
 
@@ -490,6 +584,37 @@ export function createHandler(fetchImpl = fetch) {
         return jsonResponse({
           ok: true,
           metrics,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err.message }, 400);
+      }
+    }
+
+    if (request.method === "POST" && path === "/api/quant/batch") {
+      const contentLength = Number(request.headers.get("content-length") || 0);
+      if (contentLength > MAX_BODY_BYTES) {
+        return jsonResponse({ ok: false, error: `payload exceeds ${MAX_BODY_BYTES} bytes` }, 413);
+      }
+      const rawText = await request.text();
+      if (new TextEncoder().encode(rawText).length > MAX_BODY_BYTES) {
+        return jsonResponse({ ok: false, error: `payload exceeds ${MAX_BODY_BYTES} bytes` }, 413);
+      }
+      let body;
+      try {
+        body = JSON.parse(rawText);
+      } catch {
+        return jsonResponse({ ok: false, error: "invalid JSON body" }, 400);
+      }
+      try {
+        const result = analyzePortfolioBatch(body?.assets, {
+          periodsPerYear: body?.periodsPerYear,
+          riskFreeRate: body?.riskFreeRate,
+          rsiPeriod: body?.rsiPeriod,
+        });
+        return jsonResponse({
+          ok: true,
+          ...result,
           timestamp: new Date().toISOString(),
         });
       } catch (err) {

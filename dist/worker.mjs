@@ -350,7 +350,7 @@ export function analyzePortfolioBatch(assets, options = {}) {
   };
 }
 
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const MAX_BODY_BYTES = 65536; // 64 KiB DoS guard
 const UPSTREAM_TIMEOUT_MS = 6500;
 
@@ -474,6 +474,7 @@ export function createHandler(fetchImpl = fetch) {
         owner: "@omar",
         endpoints: [
           "GET /health",
+          "GET /openapi.json",
           "GET /.well-known/x402",
           "GET /api/macro/fx",
           "GET /api/macro/yields",
@@ -483,6 +484,28 @@ export function createHandler(fetchImpl = fetch) {
           "POST /api/quant/batch",
         ],
         timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (request.method === "GET" && path === "/openapi.json") {
+      return jsonResponse({
+        openapi: "3.1.0",
+        info: {
+          title: "MacroPulse API",
+          version: VERSION,
+          description: "Live US Treasury yields, ECB G6 FX, Coinbase crypto spot, Risk-On/Risk-Off regime, and quantitative time-series/portfolio analytics.",
+        },
+        servers: [{ url: "https://an-omar-macropulse.moonlightlabs.workers.dev" }],
+        paths: {
+          "/health": { get: { summary: "Service health & endpoint index" } },
+          "/.well-known/x402": { get: { summary: "x402 v2 Base USDC discovery manifest" } },
+          "/api/macro/fx": { get: { summary: "Live ECB G6 USD exchange rates" } },
+          "/api/macro/yields": { get: { summary: "Live US Treasury average interest rates" } },
+          "/api/crypto/pulse": { get: { summary: "Live Coinbase BTC, ETH, SOL spot & ratios" } },
+          "/api/signals/briefing": { get: { summary: "Unified cross-asset Risk-On/Risk-Off briefing" } },
+          "/api/quant/analyze": { post: { summary: "Single-series Sharpe, Sortino, Drawdown, VaR/CVaR, RSI" } },
+          "/api/quant/batch": { post: { summary: "Multi-asset correlation matrix & equal-weight portfolio metrics" } },
+        },
       });
     }
 

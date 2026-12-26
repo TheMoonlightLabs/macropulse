@@ -218,24 +218,61 @@ POST /api/quant/analyze   {"series": [100, 102, 105, ...], "periodsPerYear": 252
         document.getElementById("kpi-ethbtc").textContent = `ETH: $${feeds.crypto?.ethUsd?.toLocaleString() ?? "—"} · ETH/BTC: ${r.ethBtcRatio ?? "—"}`;
 
         const ul = document.getElementById("signals-list");
-        ul.innerHTML = (r.signals || ["No signals returned"]).map(s => `<li>${s}</li>`).join("");
+        const sigItems = (r.signals || ["No signals returned"]).map((s) => {
+          const li = document.createElement("li");
+          li.textContent = String(s);
+          return li;
+        });
+        ul.replaceChildren(...sigItems);
 
         const y = feeds.yields || {};
-        document.getElementById("yields-tbody").innerHTML = [
+        const yieldRows = [
           ["Treasury Bills", y.treasuryBills],
           ["Treasury Notes", y.treasuryNotes],
           ["Treasury Bonds", y.treasuryBonds],
           ["TIPS (Real Yield)", y.tips],
           ["Floating Rate Notes", y.frn],
-        ].map(([k, v]) => `<tr><td>${k}</td><td class="num">${v != null ? v.toFixed(3) + "%" : "—"}</td></tr>`).join("");
+        ].map(([k, v]) => {
+          const tr = document.createElement("tr");
+          const td1 = document.createElement("td");
+          td1.textContent = k;
+          const td2 = document.createElement("td");
+          td2.className = "num";
+          td2.textContent = v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(3) + "%" : "—";
+          tr.append(td1, td2);
+          return tr;
+        });
+        document.getElementById("yields-tbody").replaceChildren(...yieldRows);
 
         const rates = feeds.fx?.rates || {};
-        document.getElementById("fx-tbody").innerHTML = Object.entries(rates)
-          .map(([k, v]) => `<tr><td>USD / ${k}</td><td class="num">${Number(v).toFixed(4)}</td></tr>`).join("") || `<tr><td colspan="2" class="sub">Unavailable</td></tr>`;
+        const fxEntries = Object.entries(rates);
+        const fxRows = fxEntries.length
+          ? fxEntries.map(([k, v]) => {
+              const tr = document.createElement("tr");
+              const td1 = document.createElement("td");
+              td1.textContent = `USD / ${k}`;
+              const td2 = document.createElement("td");
+              td2.className = "num";
+              td2.textContent = Number(v).toFixed(4);
+              tr.append(td1, td2);
+              return tr;
+            })
+          : (() => {
+              const tr = document.createElement("tr");
+              const td = document.createElement("td");
+              td.colSpan = 2;
+              td.className = "sub";
+              td.textContent = "Unavailable";
+              tr.append(td);
+              return [tr];
+            })();
+        document.getElementById("fx-tbody").replaceChildren(...fxRows);
       } catch (err) {
         pill.textContent = "Feed Error";
         pill.className = "pill risk-off";
-        document.getElementById("signals-list").innerHTML = `<li>Error fetching live Worker: ${err.message}</li>`;
+        const li = document.createElement("li");
+        li.textContent = `Error fetching live Worker: ${err.message}`;
+        document.getElementById("signals-list").replaceChildren(li);
       }
     }
 

@@ -118,8 +118,8 @@
 <body>
   <header>
     <div class="brand">
-      <h1>MacroPulse <span style="color:var(--accent)">v1.3</span></h1>
-      <p>Live US Treasury Yields, ECB G6 FX, CoinPaprika Global Crypto &amp; Quantitative Series Engine by <strong>@omar</strong></p>
+      <h1>MacroPulse <span style="color:var(--accent)">v1.4</span></h1>
+      <p>Live US Treasury Yields, ECB G6 FX + 30d FX Vol, CoinPaprika Global Crypto &amp; Quant Engine by <strong>@omar</strong></p>
     </div>
     <div style="display:flex;gap:10px;align-items:center;">
       <span id="regime-pill" class="pill neutral">Loading live regime...</span>
@@ -170,6 +170,14 @@
     </section>
 
     <section class="card">
+      <h2>30-Day G3 FX Realized Volatility &amp; Momentum (GET /api/macro/fx-history)</h2>
+      <table>
+        <thead><tr><th>Pair</th><th class="num">30d Return</th><th class="num">Ann. Vol</th><th class="num">Sharpe</th><th class="num">RSI(14)</th></tr></thead>
+        <tbody id="fx-hist-tbody"><tr><td colspan="5" class="sub">Loading 30d ECB FX history...</td></tr></tbody>
+      </table>
+    </section>
+
+    <section class="card">
       <h2>Interactive Quantitative Series Analyzer (POST /api/quant/analyze)</h2>
       <p class="sub" style="margin-top:0;">Enter comma-separated positive prices to compute Sharpe, Sortino, Max Drawdown, Historical VaR(95%), CVaR(95%), RSI(14), and Volatility Regime live via the Worker API.</p>
       <textarea id="series-input">100, 102.5, 101.8, 104.2, 106.9, 105.4, 108.1, 111.3, 109.8, 113.5, 116.2, 118.0, 117.1, 121.4, 124.8, 128.2</textarea>
@@ -203,12 +211,14 @@ POST /api/quant/analyze   {"series": [100, 102, 105, ...], "periodsPerYear": 252
       const pill = document.getElementById("regime-pill");
       pill.textContent = "Refreshing...";
       try {
-        const [res, globRes] = await Promise.all([
+        const [res, globRes, histRes] = await Promise.all([
           fetch(`${API_BASE}/api/signals/briefing`),
           fetch(`${API_BASE}/api/crypto/global`).catch(() => null),
+          fetch(`${API_BASE}/api/macro/fx-history`).catch(() => null),
         ]);
         const data = await res.json();
         const globData = globRes && globRes.ok ? await globRes.json() : null;
+        const histData = histRes && histRes.ok ? await histRes.json() : null;
         const r = data.regime || {};
         const feeds = data.feeds || {};
 
@@ -216,6 +226,26 @@ POST /api/quant/analyze   {"series": [100, 102, 105, ...], "periodsPerYear": 252
           const capT = (globData.global.totalMarketCapUsd / 1e12).toFixed(2);
           document.getElementById("kpi-global").textContent =
             `Global Cap: $${capT}T · BTC Dom: ${globData.global.btcDominancePct ?? "—"}%`;
+        }
+        if (histData?.history?.pairs) {
+          const histRows = Object.entries(histData.history.pairs).map(([pair, m]) => {
+            const tr = document.createElement("tr");
+            const cells = [
+              pair.replace("_", " / "),
+              `${m.totalReturnPct >= 0 ? "+" : ""}${m.totalReturnPct}%`,
+              `${m.annualizedVolPct}%`,
+              String(m.sharpeRatio),
+              String(m.rsi),
+            ];
+            cells.forEach((txt, idx) => {
+              const td = document.createElement("td");
+              if (idx > 0) td.className = "num";
+              td.textContent = txt;
+              tr.append(td);
+            });
+            return tr;
+          });
+          document.getElementById("fx-hist-tbody").replaceChildren(...histRows);
         }
 
         pill.textContent = `${r.riskRegime || "UNKNOWN"} (${r.compositeScore ?? "—"}/100)`;

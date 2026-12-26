@@ -49,6 +49,21 @@ test("computeMacroRegime detects RISK_OFF when yield curve inverted and USD stro
 
 test("Worker /health, /api/signals/briefing, and /api/quant/analyze routes work end-to-end", async () => {
   const mockFetch = async (url) => {
+    if (url.includes("frankfurter") && url.includes("..")) {
+      return new Response(
+        JSON.stringify({
+          start_date: "2026-12-01",
+          end_date: "2026-12-05",
+          rates: {
+            "2026-12-01": { EUR: 0.91, JPY: 158.0, GBP: 0.76 },
+            "2026-12-02": { EUR: 0.92, JPY: 159.5, GBP: 0.77 },
+            "2026-12-03": { EUR: 0.925, JPY: 160.2, GBP: 0.775 },
+            "2026-12-04": { EUR: 0.93, JPY: 161.0, GBP: 0.78 },
+          },
+        }),
+        { status: 200 }
+      );
+    }
     if (url.includes("frankfurter")) {
       return new Response(
         JSON.stringify({ date: "2026-12-24", base: "USD", rates: { EUR: 0.91, JPY: 148, GBP: 0.78, CAD: 1.36, CHF: 0.86, AUD: 1.50 } }),
@@ -132,6 +147,14 @@ test("Worker /health, /api/signals/briefing, and /api/quant/analyze routes work 
     })
   );
   assert.equal(hugeRes.status, 413);
+
+  // /api/macro/fx-history live 30d FX quant analytics
+  const fxHistRes = await handler(new Request("https://example.com/api/macro/fx-history"));
+  assert.equal(fxHistRes.status, 200);
+  const fxHist = await fxHistRes.json();
+  assert.equal(fxHist.ok, true);
+  assert.ok(fxHist.history.pairs.USD_EUR.totalReturnPct > 0);
+  assert.ok(fxHist.history.pairs.USD_JPY.annualizedVolPct > 0);
 
   // /api/crypto/global live CoinGecko global market cap & dominance
   const globRes = await handler(new Request("https://example.com/api/crypto/global"));

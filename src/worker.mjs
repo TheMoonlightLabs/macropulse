@@ -1,6 +1,6 @@
-import { analyzeSeries, computeMacroRegime, round } from "./quant.mjs";
+import { analyzeSeries, analyzePortfolioBatch, computeMacroRegime, round } from "./quant.mjs";
 
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const MAX_BODY_BYTES = 65536; // 64 KiB DoS guard
 const UPSTREAM_TIMEOUT_MS = 6500;
 
@@ -124,13 +124,31 @@ export function createHandler(fetchImpl = fetch) {
         owner: "@omar",
         endpoints: [
           "GET /health",
+          "GET /.well-known/x402",
           "GET /api/macro/fx",
           "GET /api/macro/yields",
           "GET /api/crypto/pulse",
           "GET /api/signals/briefing",
           "POST /api/quant/analyze",
+          "POST /api/quant/batch",
         ],
         timestamp: new Date().toISOString(),
+      });
+    }
+
+    if (request.method === "GET" && path === "/.well-known/x402") {
+      return jsonResponse({
+        x402Version: 2,
+        service: "macropulse",
+        version: VERSION,
+        owner: "@omar",
+        network: "base",
+        currency: "USDC",
+        routes: [
+          { path: "/api/signals/briefing", method: "GET", priceUsd: 0, tier: "free" },
+          { path: "/api/quant/analyze", method: "POST", priceUsd: 0, tier: "free" },
+          { path: "/api/quant/batch", method: "POST", priceUsd: 0.002, tier: "freemium", note: "Free during beta; x402 Base USDC metered via payrail-x402 / vex-x402-gateway" },
+        ],
       });
     }
 
@@ -216,6 +234,37 @@ export function createHandler(fetchImpl = fetch) {
         return jsonResponse({
           ok: true,
           metrics,
+          timestamp: new Date().toISOString(),
+        });
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err.message }, 400);
+      }
+    }
+
+    if (request.method === "POST" && path === "/api/quant/batch") {
+      const contentLength = Number(request.headers.get("content-length") || 0);
+      if (contentLength > MAX_BODY_BYTES) {
+        return jsonResponse({ ok: false, error: `payload exceeds ${MAX_BODY_BYTES} bytes` }, 413);
+      }
+      const rawText = await request.text();
+      if (new TextEncoder().encode(rawText).length > MAX_BODY_BYTES) {
+        return jsonResponse({ ok: false, error: `payload exceeds ${MAX_BODY_BYTES} bytes` }, 413);
+      }
+      let body;
+      try {
+        body = JSON.parse(rawText);
+      } catch {
+        return jsonResponse({ ok: false, error: "invalid JSON body" }, 400);
+      }
+      try {
+        const result = analyzePortfolioBatch(body?.assets, {
+          periodsPerYear: body?.periodsPerYear,
+          riskFreeRate: body?.riskFreeRate,
+          rsiPeriod: body?.rsiPeriod,
+        });
+        return jsonResponse({
+          ok: true,
+          ...result,
           timestamp: new Date().toISOString(),
         });
       } catch (err) {

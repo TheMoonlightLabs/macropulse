@@ -1,6 +1,6 @@
 import { analyzeSeries, analyzePortfolioBatch, computeMacroRegime, round } from "./quant.mjs";
 
-const VERSION = "1.3.1";
+const VERSION = "1.4.0";
 const MAX_BODY_BYTES = 65536; // 64 KiB DoS guard
 const UPSTREAM_TIMEOUT_MS = 6500;
 
@@ -143,6 +143,32 @@ export async function fetchLiveGlobalCrypto(fetchImpl = fetch) {
   };
 }
 
+export async function fetchLiveFXHistory(fetchImpl = fetch) {
+  const end = new Date();
+  const start = new Date(end.getTime() - 35 * 86400 * 1000);
+  const fmt = (d) => d.toISOString().slice(0, 10);
+  const url = `https://api.frankfurter.dev/v1/${fmt(start)}..${fmt(end)}?from=USD&to=EUR,JPY,GBP`;
+  const data = await fetchJsonWithTimeout(fetchImpl, url);
+  const ratesByDate = data?.rates && typeof data.rates === "object" ? data.rates : {};
+  const dates = Object.keys(ratesByDate).sort();
+  const pairs = {};
+  for (const ccy of ["EUR", "JPY", "GBP"]) {
+    const series = dates
+      .map((d) => Number(ratesByDate[d]?.[ccy]))
+      .filter((v) => Number.isFinite(v) && v > 0);
+    if (series.length >= 3) {
+      pairs[`USD_${ccy}`] = analyzeSeries(series, { periodsPerYear: 252, riskFreeRate: 0.04 });
+    }
+  }
+  return {
+    source: "ECB via Frankfurter Time-Series",
+    startDate: data.start_date || dates[0] || null,
+    endDate: data.end_date || dates[dates.length - 1] || null,
+    observations: dates.length,
+    pairs,
+  };
+}
+
 export function createHandler(fetchImpl = fetch) {
   return async function handleRequest(request) {
     const url = new URL(request.url);
@@ -163,6 +189,7 @@ export function createHandler(fetchImpl = fetch) {
           "GET /openapi.json",
           "GET /.well-known/x402",
           "GET /api/macro/fx",
+          "GET /api/macro/fx-history",
           "GET /api/macro/yields",
           "GET /api/crypto/pulse",
           "GET /api/crypto/global",
@@ -187,6 +214,7 @@ export function createHandler(fetchImpl = fetch) {
           "/health": { get: { summary: "Service health & endpoint index" } },
           "/.well-known/x402": { get: { summary: "x402 v2 Base USDC discovery manifest" } },
           "/api/macro/fx": { get: { summary: "Live ECB G6 USD exchange rates" } },
+          "/api/macro/fx-history": { get: { summary: "Live 30-day ECB FX time-series realized vol, Sharpe, Drawdown & RSI for USD/EUR, USD/JPY, USD/GBP" } },
           "/api/macro/yields": { get: { summary: "Live US Treasury average interest rates" } },
           "/api/crypto/pulse": { get: { summary: "Live Coinbase BTC, ETH, SOL spot & ratios" } },
           "/api/crypto/global": { get: { summary: "Live CoinGecko global crypto market cap, 24h volume & BTC/ETH dominance" } },
@@ -217,6 +245,15 @@ export function createHandler(fetchImpl = fetch) {
       try {
         const fx = await fetchLiveFX(fetchImpl);
         return jsonResponse({ ok: true, fx, timestamp: new Date().toISOString() });
+      } catch (err) {
+        return jsonResponse({ ok: false, error: err.message }, 502);
+      }
+    }
+
+    if (request.method === "GET" && path === "/api/macro/fx-history") {
+      try {
+        const history = await fetchLiveFXHistory(fetchImpl);
+        return jsonResponse({ ok: true, history, timestamp: new Date().toISOString() });
       } catch (err) {
         return jsonResponse({ ok: false, error: err.message }, 502);
       }

@@ -272,3 +272,79 @@ export function computeMacroRegime({ yields = {}, fx = {}, crypto = {} }) {
     signals,
   };
 }
+
+/**
+ * Multi-asset batch quantitative analysis:
+ * Computes per-asset metrics, pairwise return correlation matrix, and equal-weight portfolio metrics.
+ */
+export function analyzePortfolioBatch(assets, options = {}) {
+  if (!assets || typeof assets !== "object" || Array.isArray(assets)) {
+    throw new Error("assets must be an object mapping symbol -> positive price array");
+  }
+  const symbols = Object.keys(assets);
+  if (symbols.length < 2 || symbols.length > 10) {
+    throw new Error("assets must contain between 2 and 10 symbols");
+  }
+
+  const perAsset = {};
+  const returnsMap = {};
+  let minReturnLen = Infinity;
+
+  for (const sym of symbols) {
+    if (!/^[A-Za-z0-9._-]{1,16}$/.test(sym)) {
+      throw new Error(`invalid symbol name: ${sym}`);
+    }
+    const clean = validateSeries(assets[sym]);
+    perAsset[sym] = analyzeSeries(clean, options);
+    const rets = computeSimpleReturns(clean);
+    returnsMap[sym] = rets;
+    if (rets.length < minReturnLen) minReturnLen = rets.length;
+  }
+
+  // Pairwise Pearson correlation on aligned trailing returns
+  const correlationMatrix = {};
+  for (const a of symbols) {
+    correlationMatrix[a] = {};
+    const ra = returnsMap[a].slice(-minReturnLen);
+    const ma = ra.reduce((acc, x) => acc + x, 0) / minReturnLen;
+    for (const b of symbols) {
+      if (a === b) {
+        correlationMatrix[a][b] = 1;
+        continue;
+      }
+      const rb = returnsMap[b].slice(-minReturnLen);
+      const mb = rb.reduce((acc, x) => acc + x, 0) / minReturnLen;
+      let cov = 0, va = 0, vb = 0;
+      for (let i = 0; i < minReturnLen; i++) {
+        const da = ra[i] - ma;
+        const db = rb[i] - mb;
+        cov += da * db;
+        va += da * da;
+        vb += db * db;
+      }
+      const denom = Math.sqrt(va * vb);
+      correlationMatrix[a][b] = denom > 1e-12 ? round(cov / denom, 4) : 0;
+    }
+  }
+
+  // Equal-weight synthetic portfolio price curve starting at 100
+  const eqPrices = [100];
+  for (let i = 0; i < minReturnLen; i++) {
+    let avgRet = 0;
+    for (const sym of symbols) {
+      const r = returnsMap[sym];
+      avgRet += r[r.length - minReturnLen + i];
+    }
+    avgRet /= symbols.length;
+    eqPrices.push(eqPrices[eqPrices.length - 1] * (1 + avgRet));
+  }
+  const equalWeightPortfolio = analyzeSeries(eqPrices, options);
+
+  return {
+    symbols,
+    alignedPeriods: minReturnLen,
+    perAsset,
+    correlationMatrix,
+    equalWeightPortfolio,
+  };
+}

@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MacroPulse — Live Macro, FX & Crypto Quantitative Signal Engine</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --border: #1f2a3d;
+      --text: #e6edf7;
+      --muted: #8b9bb4;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+      --amber: #f59e0b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding: 20px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .brand h1 { margin: 0; font-size: 1.35rem; letter-spacing: 0.02em; }
+    .brand p { margin: 2px 0 0; color: var(--muted); font-size: 0.9rem; }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      border: 1px solid var(--border);
+      background: var(--panel);
+    }
+    .pill.risk-on { color: var(--green); border-color: rgba(34,197,94,0.4); }
+    .pill.risk-off { color: var(--red); border-color: rgba(239,68,68,0.4); }
+    .pill.neutral { color: var(--amber); border-color: rgba(245,158,11,0.4); }
+    main { max-width: 1180px; margin: 0 auto; padding: 24px; display: grid; gap: 20px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+    }
+    .card h2 {
+      margin: 0 0 12px;
+      font-size: 0.95rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+    .kpi { font-size: 1.8rem; font-weight: 700; margin: 4px 0; }
+    .sub { color: var(--muted); font-size: 0.85rem; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
+    th, td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 500; }
+    td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    ul.signals { margin: 0; padding-left: 18px; color: var(--text); font-size: 0.92rem; }
+    ul.signals li { margin-bottom: 6px; }
+    textarea, input, button {
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.88rem;
+    }
+    textarea {
+      width: 100%;
+      min-height: 74px;
+      background: #0a0f18;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px;
+      resize: vertical;
+    }
+    .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
+    button {
+      background: var(--accent);
+      color: #04101c;
+      border: none;
+      border-radius: 8px;
+      padding: 8px 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button.secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    pre {
+      background: #0a0f18;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      overflow-x: auto;
+      font-size: 0.82rem;
+      color: #c9d8f0;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    footer { text-align: center; color: var(--muted); font-size: 0.82rem; padding: 20px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <h1>MacroPulse <span style="color:var(--accent)">v1.0</span></h1>
+      <p>Live US Treasury Yields, ECB G6 FX, Crypto Spot &amp; Quantitative Series Engine by <strong>@omar</strong></p>
+    </div>
+    <div style="display:flex;gap:10px;align-items:center;">
+      <span id="regime-pill" class="pill neutral">Loading live regime...</span>
+      <button id="refresh-btn" class="secondary">Refresh Live Feeds</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="grid-3">
+      <div class="card">
+        <h2>Composite Risk Score</h2>
+        <div id="kpi-score" class="kpi">—</div>
+        <div id="kpi-slope" class="sub">Yield Curve Slope: —</div>
+      </div>
+      <div class="card">
+        <h2>USD Strength Index (G6)</h2>
+        <div id="kpi-usd" class="kpi">—</div>
+        <div id="kpi-infl" class="sub">Implied Inflation Proxy: —</div>
+      </div>
+      <div class="card">
+        <h2>Bitcoin Spot (USD)</h2>
+        <div id="kpi-btc" class="kpi">—</div>
+        <div id="kpi-ethbtc" class="sub">ETH/BTC Ratio: —</div>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Live Cross-Asset Regime Signals</h2>
+      <ul id="signals-list" class="signals"><li>Fetching live briefing from Cloudflare Worker...</li></ul>
+    </section>
+
+    <section class="grid-2">
+      <div class="card">
+        <h2>US Treasury Average Interest Rates</h2>
+        <table>
+          <thead><tr><th>Security</th><th class="num">Yield (%)</th></tr></thead>
+          <tbody id="yields-tbody"><tr><td colspan="2" class="sub">Loading...</td></tr></tbody>
+        </table>
+      </div>
+      <div class="card">
+        <h2>G6 Foreign Exchange (Base: USD)</h2>
+        <table>
+          <thead><tr><th>Currency</th><th class="num">Rate per 1 USD</th></tr></thead>
+          <tbody id="fx-tbody"><tr><td colspan="2" class="sub">Loading...</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Interactive Quantitative Series Analyzer (POST /api/quant/analyze)</h2>
+      <p class="sub" style="margin-top:0;">Enter comma-separated positive prices to compute Sharpe, Sortino, Max Drawdown, Historical VaR(95%), CVaR(95%), RSI(14), and Volatility Regime live via the Worker API.</p>
+      <textarea id="series-input">100, 102.5, 101.8, 104.2, 106.9, 105.4, 108.1, 111.3, 109.8, 113.5, 116.2, 118.0, 117.1, 121.4, 124.8, 128.2</textarea>
+      <div class="row">
+        <button id="analyze-btn">Run Quant Analysis</button>
+        <button id="preset-vol-btn" class="secondary">Load High-Vol Drawdown Preset</button>
+      </div>
+      <pre id="quant-output">Click "Run Quant Analysis" to query POST /api/quant/analyze...</pre>
+    </section>
+
+    <section class="card">
+      <h2>Live API Endpoints</h2>
+      <pre>Worker Base URL: https://an-omar-macropulse.moonlightlabs.workers.dev
+GET  /health
+GET  /api/macro/fx
+GET  /api/macro/yields
+GET  /api/crypto/pulse
+GET  /api/signals/briefing
+POST /api/quant/analyze   {"series": [100, 102, 105, ...], "periodsPerYear": 252, "riskFreeRate": 0.04}</pre>
+    </section>
+  </main>
+
+  <footer>
+    Built by @omar · <a href="https://github.com/TheMoonlightLabs/macropulse" target="_blank" rel="noopener">TheMoonlightLabs/macropulse</a>
+  </footer>
+
+  <script>
+    const API_BASE = "https://an-omar-macropulse.moonlightlabs.workers.dev";
+
+    async function loadBriefing() {
+      const pill = document.getElementById("regime-pill");
+      pill.textContent = "Refreshing...";
+      try {
+        const res = await fetch(`${API_BASE}/api/signals/briefing`);
+        const data = await res.json();
+        const r = data.regime || {};
+        const feeds = data.feeds || {};
+
+        pill.textContent = `${r.riskRegime || "UNKNOWN"} (${r.compositeScore ?? "—"}/100)`;
+        pill.className = "pill " + (r.riskRegime === "RISK_ON" ? "risk-on" : r.riskRegime === "RISK_OFF" ? "risk-off" : "neutral");
+
+        document.getElementById("kpi-score").textContent = `${r.compositeScore ?? "—"} / 100`;
+        document.getElementById("kpi-slope").textContent = `Yield Curve Slope (Bonds-Bills): ${r.yieldCurveSlopeBps ?? "—"} bps`;
+        document.getElementById("kpi-usd").textContent = r.usdStrengthIndex ?? "—";
+        document.getElementById("kpi-infl").textContent = `Implied Inflation Proxy (Notes-TIPS): ${r.impliedInflationProxyPct ?? "—"}%`;
+        document.getElementById("kpi-btc").textContent = feeds.crypto?.btcUsd ? `$${Number(feeds.crypto.btcUsd).toLocaleString()}` : "—";
+        document.getElementById("kpi-ethbtc").textContent = `ETH: $${feeds.crypto?.ethUsd?.toLocaleString() ?? "—"} · ETH/BTC: ${r.ethBtcRatio ?? "—"}`;
+
+        const ul = document.getElementById("signals-list");
+        ul.innerHTML = (r.signals || ["No signals returned"]).map(s => `<li>${s}</li>`).join("");
+
+        const y = feeds.yields || {};
+        document.getElementById("yields-tbody").innerHTML = [
+          ["Treasury Bills", y.treasuryBills],
+          ["Treasury Notes", y.treasuryNotes],
+          ["Treasury Bonds", y.treasuryBonds],
+          ["TIPS (Real Yield)", y.tips],
+          ["Floating Rate Notes", y.frn],
+        ].map(([k, v]) => `<tr><td>${k}</td><td class="num">${v != null ? v.toFixed(3) + "%" : "—"}</td></tr>`).join("");
+
+        const rates = feeds.fx?.rates || {};
+        document.getElementById("fx-tbody").innerHTML = Object.entries(rates)
+          .map(([k, v]) => `<tr><td>USD / ${k}</td><td class="num">${Number(v).toFixed(4)}</td></tr>`).join("") || `<tr><td colspan="2" class="sub">Unavailable</td></tr>`;
+      } catch (err) {
+        pill.textContent = "Feed Error";
+        pill.className = "pill risk-off";
+        document.getElementById("signals-list").innerHTML = `<li>Error fetching live Worker: ${err.message}</li>`;
+      }
+    }
+
+    async function runQuant() {
+      const out = document.getElementById("quant-output");
+      const raw = document.getElementById("series-input").value;
+      const series = raw.split(/[\s,]+/).map(Number).filter(n => Number.isFinite(n));
+      out.textContent = "Computing...";
+      try {
+        const res = await fetch(`${API_BASE}/api/quant/analyze`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ series, periodsPerYear: 252, riskFreeRate: 0.04 }),
+        });
+        const data = await res.json();
+        out.textContent = JSON.stringify(data, null, 2);
+      } catch (err) {
+        out.textContent = `Error: ${err.message}`;
+      }
+    }
+
+    document.getElementById("refresh-btn").addEventListener("click", loadBriefing);
+    document.getElementById("analyze-btn").addEventListener("click", runQuant);
+    document.getElementById("preset-vol-btn").addEventListener("click", () => {
+      document.getElementById("series-input").value = "100, 112, 104, 92, 85, 78, 84, 73, 69, 75, 81, 77, 83, 88, 82, 79";
+      runQuant();
+    });
+
+    loadBriefing();
+  </script>
+</body>
+</html>
